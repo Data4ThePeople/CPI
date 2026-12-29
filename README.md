@@ -67,38 +67,19 @@ Prismic dashboard.
 
 ### How the framed layout differs
 
-`#embed=1` forces it; otherwise it auto-detects with `window.self !== top`, and
-`#embed=0` forces the full layout back. Framed, the page:
+The page detects the frame with `window.self !== window.top`; `#embed=1` and
+`#embed=0` override that. In a frame it fills exactly the given height and does
+not scroll. The title, caption and table show only on the standalone page,
+because the article around the frame already has them. Notes open from the
+"Notes and disclaimers" link, over the chart. Below 600px wide, the nine-entry
+key becomes a short one: a light-to-dark strip for diesel, then gasoline, other
+fuel and no diesel.
 
-- drops the masthead and the notes — the article around it already carries the
-  headline and the caveats, and inside a fixed height they are the two most
-  expensive blocks on the page;
-- becomes a flex column that fills exactly the given height, with `overflow:
-  hidden`, so **nothing scrolls inside the frame** and every spare pixel goes
-  to the treemap;
-- keeps one provenance stamp, the single credit line that survives;
-- swaps the stat tiles and buttons to terse labels so all four tiles hold one
-  row down to ~620px — the full sentences orphan the fourth tile onto a row of
-  its own and cost the chart 75px;
-- below ~620px drops the nine-row legend and the provenance stamp — together
-  ~125px of a fixed 780 — for a two-line minimal key plus a pointer to the
-  desktop version. The key collapses the six diesel tiers into one light-to-dark
-  strip labelled with the total, and keeps separate swatches only for the three
-  categorical fills (gasoline, other fuel, no diesel), so the encoding still
-  reads without spending the height nine rows would cost.
+A link can open one view: `?show=gasoline` or `?show=diesel`.
 
-Sizing is measured off the element, never the viewport, and the responsive
-rules are **container queries** rather than media queries: inside the Prismic
-oEmbed the viewport does not describe the space the page is actually given. A
-`ResizeObserver` refits the chart when the column changes without the window
-firing anything.
-
-Verified at 380×780, 700×780 and 1100×780 — no scrollbars, no clipped labels.
-On a 380px phone frame the chart gets ~570px of the 780, against ~250px before
-any of this.
-
-`dist/artifact.html` sets `window.CPI_STANDALONE`, because that host frames the
-page but supplies its own document chrome — there the full layout is correct.
+The look comes from `src/cpi_diesel/static/d4tp_chart.css`, a copy of the site's
+chart theme. Light mode only. Sizes come from the element, not the screen.
+Checked at 360, 600, 780 and 1100px wide and 780px tall.
 
 ### Two levers to leave alone
 
@@ -188,8 +169,8 @@ written out, so it can be argued with one category at a time.
 |---|---|---|
 | Diesel, bought directly | 0.23% | Diesel or the distillate next to it — heating oil, consumer diesel |
 | Delivered by a diesel vehicle | 1.81% | Transit, intercity bus and rail, parcel delivery, refuse collection |
-| Refrigerated freight | 8.94% | Food at home, pet food |
-| Heavy freight | 10.57% | Vehicles, furniture, appliances, tools |
+| Grocery freight | 8.33% | Food at home |
+| Heavy freight | 11.18% | Vehicles, furniture, appliances, tools |
 | Service that runs on trucked inputs | 15.62% | Restaurants, hospitals, lodging, vehicle repair |
 | Light freight | 7.22% | Apparel, drugs, personal care, toys |
 | **Diesel-exposed total** | **44.38%** | |
@@ -220,7 +201,7 @@ be read as magnitude.
   editorial wherever it appears, because it is a sum across categories.
 - Nothing hardcoded — every figure recomputes at render time, so a BLS
   revision produces corrected output rather than stale output.
-- No CDN, no charting library. The interactive is vanilla canvas inlined into
+- No CDN, no charting library. The interactive is vanilla SVG inlined into
   a single file, following `NFP_Treemap`.
 - `download.bls.gov` rejects bare user agents, so requests carry a
   browser-like prefix and a contact address (`CPI_DIESEL_CONTACT`).

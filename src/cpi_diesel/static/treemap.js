@@ -1,479 +1,178 @@
-/* CPI diesel-exposure treemap.
-
-   Vanilla canvas, no libraries and no external requests -- the house pattern
-   from NFP_Treemap. The payload is inlined by build.py as window.PAYLOAD.
-
-   Two nested squarified treemaps: the eight major CPI groups fill the canvas,
-   then each group's categories fill its rectangle. Area is relative
-   importance, so every pixel is a consistent share of the index. */
+/* CPI diesel treemap. Vanilla SVG, no libraries and no outside requests.
+   Two nested squarified treemaps: the eight major CPI groups fill the chart,
+   then each group's categories fill its rectangle. Area is share of the index. */
 (function () {
-  "use strict";
-
-  var P = window.PAYLOAD;
-  var REC = P.records, SUM = P.summary;
-
-  var TIER_COLOR = {
-    light_freight: "#cfe0e8",
-    freight_dependent_service: "#a8c6d4",
-    heavy_freight: "#7aa7bd",
-    cold_chain: "#4d84a3",
-    diesel_service: "#2e6485",
-    direct_diesel: "#17455f",
-    gasoline_direct: "#712b13",
-    other_fuel: "#b9a06a",
-    none: "#e2dac4"
-  };
-  // Ramp order, palest to deepest, for the legend.
-  var TIER_ORDER = [
-    "direct_diesel", "diesel_service", "cold_chain", "heavy_freight",
-    "freight_dependent_service", "light_freight",
-    "gasoline_direct", "other_fuel", "none"
-  ];
-  var DIM = "#ece4cd", INK = "#2b2317", GRID = "#cdbb96", PANEL = "#f4ead2";
-
-  var MODES = {
-    all: {
-      label: "Everything",
-      shortLabel: "All",
-      lit: function () { return true; },
-      note: "All " + SUM.categories + " mutually exclusive CPI categories, " +
-            "sized by their published relative importance. Together they are " +
-            "the whole index."
-    },
-    gasoline: {
-      label: "What gasoline touches",
-      shortLabel: "Gasoline",
-      lit: function (r) { return r.tier === "gasoline_direct"; },
-      note: "<b>Gasoline is " + SUM.gasoline_direct + "% of the index</b> — " +
-            "one box. Households buy it directly, and that direct purchase is " +
-            "essentially its entire role in the CPI. It is not an input cost " +
-            "hidden inside anything else here."
-    },
-    diesel: {
-      label: "What diesel touches",
-      shortLabel: "Diesel",
-      lit: function (r) { return r.diesel_exposed; },
-      note: "<b>Diesel reaches " + SUM.exposed_share + "% of the index</b>, " +
-            "across " + SUM.exposed_count + " of " + SUM.categories +
-            " categories — " + SUM.reach_ratio + "× gasoline's direct " +
-            "weight. Households buy almost none of it: direct diesel is just " +
-            SUM.diesel_direct + "%. It arrives inside the price of everything " +
-            "that had to be moved."
-    }
-  };
-
-  /* A framed page is sized by its parent, so it drops the masthead and the
-     notes and gives the chart the room instead. Auto-detected, with
-     `#embed=0` / `#embed=1` overriding -- a host that wants the full layout
-     inside a frame (or the compact one standalone) can say so in the URL.
-
-     window.CPI_STANDALONE is set by the artifact template, whose host frames
-     the page but supplies its own document chrome; there the full layout is
-     the right one. */
-  var EMBEDDED = (function () {
-    var flag = null;
-    try {
-      flag = new URLSearchParams(location.hash.slice(1)).get("embed");
-    } catch (e) { /* no URLSearchParams: fall through to detection */ }
-    if (flag === "0") return false;
-    if (flag === "1") return true;
+  'use strict';
+  const P = window.PAYLOAD, S = P.summary, $ = id => document.getElementById(id);
+  // In an article frame the page fills the frame. #embed=0 or #embed=1 in the address overrides.
+  const embed = (() => {
+    const flag = new URLSearchParams(location.hash.slice(1)).get('embed');
+    if (flag === '0' || flag === '1') return flag === '1';
     if (window.CPI_STANDALONE) return false;
     try { return window.self !== window.top; } catch (e) { return true; }
   })();
-  if (EMBEDDED) document.documentElement.classList.add("embed");
+  if (embed) document.documentElement.classList.add('embed');
 
-  /* Narrow is a property of the space the frame was given, not of the device.
-     Measured, for the same reason the CSS uses container queries. */
-  function isNarrow() {
-    var wrap = document.querySelector(".wrap");
-    return ((wrap && wrap.getBoundingClientRect().width) || window.innerWidth) < 620;
-  }
+  const INK = '#15181c';
+  // Blue, light to dark, for the six ways diesel reaches a category
+  const FILL = {
+    light_freight: '#dbe8f5', freight_dependent_service: '#b3d0ec', heavy_freight: '#84b1de',
+    cold_chain: '#3576b9', diesel_service: '#0b4d90', direct_diesel: '#06264a',
+    gasoline_direct: '#8c2314', other_fuel: '#dcb548', none: '#e1e4e8'
+  };
+  const LIGHT_TEXT = new Set(['cold_chain', 'diesel_service', 'direct_diesel', 'gasoline_direct']);
+  const RAMP = ['light_freight', 'freight_dependent_service', 'heavy_freight', 'cold_chain', 'diesel_service', 'direct_diesel'];
+  const DIM = '#f5f6f7';
+  const MODES = {
+    all: { label: 'Everything', short: 'Everything', lit: () => true,
+      note: `All ${S.categories} categories in the index, sized by share. Together they are the whole basket.` },
+    gasoline: { label: 'What gasoline touches', short: 'Gasoline', lit: r => r.tier === 'gasoline_direct',
+      note: `<b>Gasoline is ${S.gasoline_direct.toFixed(1)}% of the index</b>, in one box. Households buy it directly, and that purchase is nearly its whole role in the index.` },
+    diesel: { label: 'What diesel touches', short: 'Diesel', lit: r => r.diesel_exposed,
+      note: `<b>Diesel reaches ${S.exposed_share}% of the index</b>, across ${S.exposed_count} of ${S.categories} categories. Households buy little of it directly: ${S.diesel_direct}% of the index.` }
+  };
+  const wrap = $('wrap'), box = $('chartbox'), svg = $('chart'), tip = $('tip');
+  const el = (n, a, parent) => { const e = document.createElementNS('http://www.w3.org/2000/svg', n); for (const k in a) e.setAttribute(k, a[k]); parent.appendChild(e); return e; };
+  const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const asked = new URLSearchParams(location.search).get('show');
+  let mode = MODES[asked] ? asked : 'all', tiles = [], picked = null, ring = null;
 
-  var mode = "all";
-  var tiles = [];
-  var canvas = document.getElementById("tm");
-  var ctx = canvas.getContext("2d");
-  var tip = document.getElementById("tip");
-  var box = document.getElementById("chartbox");
-
-  /* ---- data shaping ----------------------------------------------------- */
-
-  // Pool the sub-threshold residuals into one tile per group. They stay in the
-  // data for the sum invariant; this is presentation only.
-  function grouped() {
-    var out = [];
-    P.major_order.forEach(function (g) {
-      var mine = REC.filter(function (r) { return r.major_group === g; });
-      var big = mine.filter(function (r) { return r.weight >= P.sliver_threshold; });
-      var small = mine.filter(function (r) { return r.weight < P.sliver_threshold; });
-      var items = big.slice();
-      if (small.length) {
-        var w = small.reduce(function (a, r) { return a + r.weight; }, 0);
-        items.push({
-          display_name: "Other small items",
-          item_name: "Other small items",
-          major_group: g,
-          weight: Math.round(w * 1000) / 1000,
-          tier: small[0].tier,
-          tier_label: small[0].tier_label,
-          diesel_exposed: small.every(function (r) { return r.diesel_exposed; }),
-          narrative: small.length + " residual BLS lines too small to draw " +
-            "separately, pooled here: " +
-            small.map(function (r) { return r.display_name; }).join(", ") + ".",
-          pooled: true
-        });
-      }
-      items.sort(function (a, b) { return b.weight - a.weight; });
-      out.push({
-        name: g,
-        weight: mine.reduce(function (a, r) { return a + r.weight; }, 0),
-        items: items
-      });
+  /* ---- data: pool the categories too small to draw into one box per group ---- */
+  const groups = P.major_order.map(name => {
+    const mine = P.records.filter(r => r.major_group === name);
+    const items = mine.filter(r => r.weight >= P.sliver_threshold), small = mine.filter(r => r.weight < P.sliver_threshold);
+    if (small.length) items.push({
+      display_name: 'Other small items', major_group: name, tier: small[0].tier, tier_label: small[0].tier_label,
+      weight: small.reduce((a, r) => a + r.weight, 0), diesel_exposed: small.every(r => r.diesel_exposed),
+      narrative: `${small.length} categories too small to draw on their own: ${small.map(r => r.display_name).join(', ')}.`
     });
-    return out;
-  }
+    return { name, items, weight: mine.reduce((a, r) => a + r.weight, 0) };
+  });
 
-  /* ---- squarified treemap ----------------------------------------------- */
-
+  /* ---- squarified treemap (Bruls, Huizing, van Wijk) ---- */
   function worst(row, side, scale) {
-    var s = 0, mn = Infinity, mx = 0;
-    for (var i = 0; i < row.length; i++) {
-      var v = row[i].weight * scale;
-      s += v; if (v < mn) mn = v; if (v > mx) mx = v;
-    }
-    var s2 = s * s, side2 = side * side;
-    return Math.max(side2 * mx / s2, s2 / (side2 * mn));
+    const a = row.map(n => n.weight * scale), s = a.reduce((p, q) => p + q, 0);
+    return Math.max(side * side * Math.max(...a) / (s * s), s * s / (side * side * Math.min(...a)));
   }
-
-  // Standard squarify (Bruls, Huizing, van Wijk). Returns [{node, x,y,w,h}].
   function squarify(nodes, x, y, w, h) {
-    var out = [];
-    var items = nodes.slice().sort(function (a, b) { return b.weight - a.weight; });
-    var total = items.reduce(function (a, n) { return a + n.weight; }, 0);
+    const out = [], items = nodes.slice().sort((a, b) => b.weight - a.weight), total = items.reduce((a, n) => a + n.weight, 0);
     if (total <= 0 || w <= 0 || h <= 0) return out;
-    var scale = (w * h) / total;
-
-    var i = 0;
-    while (i < items.length) {
-      var side = Math.min(w, h);
-      var row = [items[i]];
-      i++;
-      while (i < items.length &&
-             worst(row.concat([items[i]]), side, scale) <= worst(row, side, scale)) {
-        row.push(items[i]); i++;
-      }
-      var rowArea = row.reduce(function (a, n) { return a + n.weight * scale; }, 0);
-      var thick = rowArea / side;
-      var off = 0;
-      for (var j = 0; j < row.length; j++) {
-        var len = (row[j].weight * scale) / thick;
-        if (w >= h) {
-          out.push({ node: row[j], x: x, y: y + off, w: thick, h: len });
-        } else {
-          out.push({ node: row[j], x: x + off, y: y, w: len, h: thick });
-        }
-        off += len;
+    const scale = w * h / total;
+    for (let i = 0; i < items.length;) {
+      const side = Math.min(w, h), row = [items[i++]];
+      while (i < items.length && worst(row.concat(items[i]), side, scale) <= worst(row, side, scale)) row.push(items[i++]);
+      const thick = row.reduce((a, n) => a + n.weight * scale, 0) / side; let off = 0;
+      for (const n of row) {
+        const len = n.weight * scale / thick;
+        out.push(w >= h ? { node: n, x, y: y + off, w: thick, h: len } : { node: n, x: x + off, y, w: len, h: thick }); off += len;
       }
       if (w >= h) { x += thick; w -= thick; } else { y += thick; h -= thick; }
     }
     return out;
   }
 
-  /* ---- rendering -------------------------------------------------------- */
-
-  var HEADER = 21;   // group label strip
-  var GAP = 3;
-
-  function layout(width, height) {
-    tiles = [];
-    squarify(grouped(), 0, 0, width, height).forEach(function (cell) {
-      var gx = cell.x + GAP, gy = cell.y + GAP;
-      var gw = Math.max(0, cell.w - GAP * 2), gh = Math.max(0, cell.h - GAP * 2);
-      cell.label = { x: gx, y: gy, w: gw, h: Math.min(HEADER, gh) };
-      var iy = gy + Math.min(HEADER, gh);
-      var ih = Math.max(0, gh - Math.min(HEADER, gh));
-      squarify(cell.node.items, gx, iy, gw, ih).forEach(function (t) {
-        t.group = cell.node.name;
-        tiles.push(t);
-      });
-      tiles.groups = tiles.groups || [];
-      tiles.groups.push(cell);
-    });
-  }
-
-  function fits(text, px, maxW) {
-    ctx.font = px + "px Georgia, serif";
-    return ctx.measureText(text).width <= maxW;
-  }
-
-  // Greedy word wrap. Returns null when the text will not fit in maxLines.
-  function wrap(text, px, maxW, maxLines) {
-    var words = text.split(" "), lines = [], cur = "";
-    for (var i = 0; i < words.length; i++) {
-      var trial = cur ? cur + " " + words[i] : words[i];
-      if (fits(trial, px, maxW) || !cur) {
-        cur = trial;
-      } else {
-        lines.push(cur);
-        cur = words[i];
-        if (lines.length === maxLines) return null;
-      }
+  /* ---- text fitting ---- */
+  const pen = document.createElement('canvas').getContext('2d'), family = getComputedStyle(wrap).fontFamily;
+  const wide = (t, px, weight) => { pen.font = `${weight || 400} ${px}px ${family}`; return pen.measureText(t).width * 1.02; };
+  function lines(text, px, max, most) {
+    const out = []; let cur = '';
+    for (const word of text.split(' ')) {
+      const trial = cur ? cur + ' ' + word : word;
+      if (!cur || wide(trial, px) <= max) cur = trial; else { out.push(cur); cur = word; }
     }
-    if (cur) lines.push(cur);
-    if (lines.length > maxLines) return null;
-    for (var j = 0; j < lines.length; j++) {
-      if (!fits(lines[j], px, maxW)) return null;
-    }
-    return lines;
-  }
-
-  /* Measure the element, not the window. Inside the Prismic oEmbed the
-     viewport does not describe the space the page is actually given. */
-  function chartSize() {
-    var wrap = document.querySelector(".wrap");
-    var width = Math.round(
-      (box && box.getBoundingClientRect().width) ||
-      (wrap && wrap.getBoundingClientRect().width) ||
-      window.innerWidth || 900
-    );
-    if (!EMBEDDED) {
-      return { w: width, h: Math.round(Math.min(760, Math.max(460, width * 0.66))) };
-    }
-    /* Embedded, the height is whatever the flex column has left over after the
-       fixed rows -- the parent frame's height is the budget, and the chart
-       absorbs all of the slack. 220 is a floor for a very short frame. */
-    var avail = Math.round(box.getBoundingClientRect().height);
-    return { w: width, h: Math.max(220, avail) };
+    out.push(cur);
+    return out.length <= most && out.every(l => wide(l, px) <= max) ? out : null;
   }
 
   function draw() {
-    var dpr = window.devicePixelRatio || 1;
-    var size = chartSize();
-    var width = size.w, height = size.h;
-    canvas.width = width * dpr;
-    canvas.height = height * dpr;
-    canvas.style.height = height + "px";
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-
-    layout(width, height);
-
-    ctx.fillStyle = PANEL;
-    ctx.fillRect(0, 0, width, height);
-
-    var lit = MODES[mode].lit;
-
-    tiles.forEach(function (t) {
-      var on = lit(t.node);
-      ctx.fillStyle = on ? TIER_COLOR[t.node.tier] : DIM;
-      ctx.fillRect(t.x, t.y, Math.max(0, t.w - 1), Math.max(0, t.h - 1));
-
-      // The gasoline tile is small and is the whole point of the comparison,
-      // so it gets an outline that survives at any size.
-      if (t.node.tier === "gasoline_direct" && mode !== "diesel") {
-        ctx.strokeStyle = INK; ctx.lineWidth = 1.5;
-        ctx.strokeRect(t.x + 0.75, t.y + 0.75, Math.max(0, t.w - 2.5), Math.max(0, t.h - 2.5));
-      }
-      if (!on || t.w < 38 || t.h < 20) return;
-
-      var pad = 5, availW = t.w - pad * 2, availH = t.h - pad * 2;
-      var sizes = [13, 12, 11, 10, 9, 8], lines = null, px = 0;
-      for (var si = 0; si < sizes.length; si++) {
-        var room = Math.floor(availH / (sizes[si] + 2));
-        if (room < 1) continue;
-        lines = wrap(t.node.display_name, sizes[si], availW, Math.min(3, room));
-        if (lines) { px = sizes[si]; break; }
-      }
-      if (!lines) return;
-
-      // Deep fills need light type; the pale end of the ramp needs dark.
-      var deep = ["direct_diesel", "diesel_service", "cold_chain", "gasoline_direct"];
-      ctx.fillStyle = deep.indexOf(t.node.tier) >= 0 ? "#faf3df" : INK;
-      ctx.textBaseline = "top";
-      var ty = t.y + pad;
-      for (var li = 0; li < lines.length; li++) {
-        ctx.font = px + "px Georgia, serif";
-        ctx.fillText(lines[li], t.x + pad, ty);
-        ty += px + 2;
-      }
-      // The share only earns its place once the label already fits.
-      if (ty + px <= t.y + t.h - 2) {
-        ctx.font = (px - 1) + "px Georgia, serif";
-        ctx.globalAlpha = 0.75;
-        ctx.fillText(t.node.weight.toFixed(2) + "%", t.x + pad, ty);
-        ctx.globalAlpha = 1;
-      }
-    });
-
-    (tiles.groups || []).forEach(function (cell) {
-      var L = cell.label;
-      if (L.h < 12) return;
-      ctx.fillStyle = INK;
-      ctx.font = "bold 13px Georgia, serif";
-      ctx.textBaseline = "middle";
-      var name = cell.node.name;
-      if (ctx.measureText(name).width > L.w - 56) {
-        ctx.font = "bold 11px Georgia, serif";
-      }
-      // A narrow group still must not bleed into its neighbour, so clip once
-      // the smaller face is still too wide.
-      if (ctx.measureText(name).width > L.w - 4) {
-        while (name.length > 1 && ctx.measureText(name + "\u2026").width > L.w - 4) {
-          name = name.slice(0, -1);
-        }
-        name += "\u2026";
-      }
-      var nameW = ctx.measureText(name).width;
-      ctx.fillText(name, L.x + 1, L.y + L.h / 2);
-      ctx.font = "11px Georgia, serif";
-      ctx.fillStyle = "#6b5d3f";
-      var pct = cell.node.weight.toFixed(1) + "%";
-      var pw = ctx.measureText(pct).width;
-      // Drop the share rather than collide with a long group name.
-      if (nameW + pw + 14 <= L.w) ctx.fillText(pct, L.x + L.w - pw - 1, L.y + L.h / 2);
-      ctx.strokeStyle = GRID; ctx.lineWidth = 1;
-      ctx.beginPath();
-      ctx.moveTo(L.x, L.y + L.h - 2); ctx.lineTo(L.x + L.w, L.y + L.h - 2);
-      ctx.stroke();
-    });
-    ctx.textBaseline = "alphabetic";
-  }
-
-  /* ---- interaction ------------------------------------------------------ */
-
-  function hit(mx, my) {
-    for (var i = 0; i < tiles.length; i++) {
-      var t = tiles[i];
-      if (mx >= t.x && mx <= t.x + t.w && my >= t.y && my <= t.y + t.h) return t;
+    const W = box.clientWidth, H = embed ? Math.max(200, box.clientHeight) : Math.round(Math.min(700, Math.max(460, W * .6)));
+    const HEAD = 20, GAP = 3;
+    svg.setAttribute('viewBox', `0 0 ${W} ${H}`); svg.setAttribute('width', W); svg.setAttribute('height', H); svg.replaceChildren(); tiles = [];
+    for (const g of squarify(groups, -GAP, -GAP, W + 2 * GAP, H + 2 * GAP)) {
+      const x = g.x + GAP, y = g.y + GAP, w = Math.max(0, g.w - 2 * GAP), h = Math.max(0, g.h - 2 * GAP), pct = g.node.weight.toFixed(1) + '%';
+      const px = wide(g.node.name, 14, 700) <= w - 2 ? 14 : 13; let name = g.node.name;
+      while (name.length > 1 && wide(name + (name === g.node.name ? '' : '…'), px, 700) > w - 2) name = name.slice(0, -1).trimEnd();
+      if (name !== g.node.name) name += '…';
+      el('text', { x, y: y + 14, 'font-size': px, 'font-weight': 700, fill: INK }, svg).textContent = name;
+      if (wide(name, px, 700) + wide(pct, 13) + 10 <= w) el('text', { x: x + w, y: y + 14, 'font-size': 13, 'text-anchor': 'end', style: 'fill:var(--d4-text-muted)' }, svg).textContent = pct;
+      for (const t of squarify(g.node.items, x, y + HEAD, w, h - HEAD)) tiles.push(t);
     }
-    return null;
+    for (const t of tiles) {
+      const n = t.node, on = MODES[mode].lit(n), w = Math.max(0, t.w - 1.5), h = Math.max(0, t.h - 1.5);
+      el('rect', { x: t.x, y: t.y, width: w, height: h, fill: on ? FILL[n.tier] : DIM, ...(on ? {} : { stroke: '#dde1e5', 'stroke-width': .75 }) }, svg);
+      if (!on) continue;
+      let fit = null, px = 0, pad = 5;
+      for ([px, pad] of [[14, 5], [13, 5], [12, 5], [12, 2]]) { const room = Math.floor((h - 2 * pad + 3) / (px + 3)); fit = room > 0 && lines(n.display_name, px, w - 2 * pad, Math.min(4, room)); if (fit) break; }
+      if (!fit) continue;
+      const share = n.weight.toFixed(2) + '%', fill = LIGHT_TEXT.has(n.tier) ? '#fff' : INK;
+      fit.forEach((l, i) => { el('text', { x: t.x + pad, y: t.y + pad + px * .85 + i * (px + 3), 'font-size': px, fill }, svg).textContent = l; });
+      if ((fit.length + 1) * (px + 3) + 2 * pad - 3 <= h && wide(share, 12) <= w - 2 * pad)
+        el('text', { x: t.x + pad, y: t.y + pad + px * .85 + fit.length * (px + 3), 'font-size': 12, fill }, svg).textContent = share;
+    }
+    ring = el('rect', { fill: 'none', stroke: INK, 'stroke-width': 2, style: 'display:none', 'pointer-events': 'none' }, svg);
+    if (picked) show(tiles.find(t => t.node === picked));
   }
 
-  function esc(s) {
-    return String(s).replace(/[&<>"]/g, function (c) {
-      return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c];
-    });
+  /* ---- readout ---- */
+  function show(t, px, py) {
+    if (!t) { hide(); return; }
+    const n = t.node; picked = n;
+    if (px === undefined) { px = t.x + Math.min(t.w / 2, 60); py = t.y + Math.min(t.h / 2, 30); }
+    tip.innerHTML = `<b>${esc(n.display_name)}</b><div class="row"><span class="val">${n.weight.toFixed(n.weight < .1 ? 3 : 2)}%</span><span class="who">of the index</span></div>` +
+      `<div class="d4-note">${esc(n.tier_label)}</div><p>${esc(n.narrative).replace(/ -- /g, ' – ')}</p>`;
+    for (const [k, v] of Object.entries({ x: t.x + 1, y: t.y + 1, width: Math.max(1, t.w - 3.5), height: Math.max(1, t.h - 3.5) })) ring.setAttribute(k, v);
+    ring.style.display = ''; tip.style.left = tip.style.top = '0'; tip.classList.add('on');
+    const W = box.clientWidth, H = box.clientHeight, w = tip.offsetWidth, h = tip.offsetHeight;
+    let x = px + 16, y = py + 16; if (x + w > W - 2) x = px - w - 16; if (y + h > H - 2) y = py - h - 16;
+    tip.style.left = Math.max(2, Math.min(x, W - w - 2)) + 'px'; tip.style.top = Math.max(2, Math.min(y, H - h - 2)) + 'px';
   }
-
-  canvas.addEventListener("mousemove", function (e) {
-    var r = canvas.getBoundingClientRect();
-    var t = hit(e.clientX - r.left, e.clientY - r.top);
-    if (!t) { tip.className = "tip"; return; }
-    var n = t.node;
-    tip.innerHTML =
-      '<span class="tname">' + esc(n.display_name) + "</span>" +
-      '<span class="tmeta">' + n.weight.toFixed(3) + "% of the CPI · " +
-      esc(t.group) + " · " + esc(n.tier_label) + "</span>" +
-      esc(n.narrative);
-    tip.className = "tip on";
-    var bw = box.clientWidth;
-    var tw = tip.offsetWidth, th = tip.offsetHeight;
-    var x = e.clientX - r.left + 16, y = e.clientY - r.top + 16;
-    if (x + tw > bw) x = e.clientX - r.left - tw - 16;
-    if (y + th > canvas.clientHeight) y = e.clientY - r.top - th - 16;
-    tip.style.left = Math.max(0, x) + "px";
-    tip.style.top = Math.max(0, y) + "px";
+  function hide() { picked = null; tip.classList.remove('on'); if (ring) ring.style.display = 'none'; }
+  function point(e) {
+    const b = svg.getBoundingClientRect(), x = e.clientX - b.left, y = e.clientY - b.top;
+    const t = tiles.find(q => x >= q.x && x <= q.x + q.w && y >= q.y && y <= q.y + q.h); t ? show(t, x, y) : hide();
+  }
+  svg.addEventListener('pointermove', e => { if (e.pointerType === 'mouse') point(e); });
+  svg.addEventListener('pointerdown', point);
+  svg.addEventListener('pointerleave', e => { if (e.pointerType === 'mouse') hide(); });
+  document.addEventListener('pointerdown', e => { if (!svg.contains(e.target)) hide(); });
+  svg.addEventListener('blur', hide);
+  svg.addEventListener('keydown', e => {
+    const o = tiles.filter(t => MODES[mode].lit(t.node)).sort((a, b) => b.node.weight - a.node.weight); let i = o.findIndex(t => t.node === picked);
+    if (e.key === 'ArrowRight' || e.key === 'ArrowDown') i = Math.min(o.length - 1, i + 1);
+    else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') i = Math.max(0, i - 1);
+    else if (e.key === 'Home') i = 0;
+    else if (e.key === 'End') i = o.length - 1;
+    else { if (e.key === 'Escape') hide(); return; }
+    e.preventDefault(); show(o[i]);
   });
-  canvas.addEventListener("mouseleave", function () { tip.className = "tip"; });
 
-  /* ---- chrome ----------------------------------------------------------- */
-
-  function setMode(next) {
-    mode = next;
-    Array.prototype.forEach.call(
-      document.querySelectorAll(".controls button"), function (b) {
-        b.setAttribute("aria-pressed", String(b.dataset.mode === next));
-      });
-    document.getElementById("readout").innerHTML = MODES[next].note;
-    draw();
+  /* ---- controls, key, notes, table ---- */
+  const labels = {};
+  for (const k of Object.keys(MODES)) {
+    const l = document.createElement('label'), i = document.createElement('input'), t = document.createElement('span');
+    i.type = 'radio'; i.name = 'mode'; i.value = k; i.checked = k === mode; i.setAttribute('aria-label', MODES[k].label);
+    i.addEventListener('change', () => { mode = k; hide(); note(); draw(); });
+    l.append(i, t); $('modes').appendChild(l); labels[k] = t;
   }
+  function note() { $('readout').innerHTML = MODES[mode].note; }
+  function names() { const small = wrap.clientWidth < 600; for (const k in labels) labels[k].textContent = small ? MODES[k].short : MODES[k].label; }
+  const tier = Object.fromEntries(P.tiers.map(t => [t.key, t])), share = k => S.by_tier[k].weight.toFixed(1) + '%';
+  const sw = k => `<i style="background:${FILL[k]}"></i>`, rest = ['gasoline_direct', 'other_fuel', 'none'];
+  $('key').innerHTML = [...RAMP].reverse().concat(rest).map(k => `<span>${sw(k)}${esc(tier[k].label)} <small>${share(k)}</small></span>`).join('');
+  $('key-small').innerHTML = `<span><span class="ramp">${RAMP.map(sw).join('')}</span>Touched by diesel <small>${S.exposed_share}%</small></span>` +
+    [['gasoline_direct', 'Gasoline'], ['other_fuel', 'Other fuel'], ['none', 'No diesel']].map(([k, l]) => `<span>${sw(k)}${l} <small>${share(k)}</small></span>`).join('');
+  $('blurbs').textContent = [...RAMP].reverse().concat(rest).map(k => `${tier[k].label}: ${tier[k].blurb}`).join(' ');
+  if (!embed) $('table').innerHTML = '<thead><tr><th>Category</th><th>Group</th><th>Share of the index</th><th>How diesel reaches it</th></tr></thead><tbody>' +
+    P.records.slice().sort((a, b) => b.weight - a.weight).map(r => `<tr><td>${esc(r.display_name)}</td><td>${esc(r.major_group)}</td><td>${r.weight.toFixed(3)}%</td><td>${esc(r.tier_label)}</td></tr>`).join('') + '</tbody>';
 
-  function relabelControls() {
-    var narrow = isNarrow();
-    Array.prototype.forEach.call(
-      document.querySelectorAll(".controls button"), function (b) {
-        var m = MODES[b.dataset.mode];
-        b.textContent = narrow ? m.shortLabel : m.label;
-      });
+  const btn = $('notes-btn'), notes = $('notes');
+  function setNotes(open) {
+    btn.setAttribute('aria-expanded', String(open)); notes.hidden = !open;
+    if (open && embed) { notes.style.setProperty('--d4-notes-bottom', Math.ceil(wrap.getBoundingClientRect().bottom - $('footer').getBoundingClientRect().top + 4) + 'px'); notes.scrollTop = 0; }
   }
+  btn.addEventListener('click', () => { hide(); setNotes(notes.hidden); });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape' && !notes.hidden) { setNotes(false); btn.focus(); } });
 
-  function buildControls() {
-    var host = document.getElementById("controls");
-    ["all", "gasoline", "diesel"].forEach(function (key) {
-      var b = document.createElement("button");
-      b.type = "button";
-      b.textContent = MODES[key].label;
-      b.dataset.mode = key;
-      b.setAttribute("aria-pressed", String(key === mode));
-      b.addEventListener("click", function () { setMode(key); });
-      host.appendChild(b);
-    });
-  }
-
-  function buildLegend() {
-    var host = document.getElementById("legend");
-    var byTier = SUM.by_tier;
-    P.tiers.slice().sort(function (a, b) {
-      return TIER_ORDER.indexOf(a.key) - TIER_ORDER.indexOf(b.key);
-    }).forEach(function (t) {
-      var s = byTier[t.key];
-      var row = document.createElement("div");
-      row.className = "row";
-      row.innerHTML =
-        '<span class="sw" style="background:' + TIER_COLOR[t.key] + '"></span>' +
-        "<span><span class=\"lname\">" + esc(t.label) + "</span> " +
-        '<span class="lwt">— ' + (s ? s.weight.toFixed(2) : "0.00") +
-        '%<span class="lsuffix"> of the index</span></span><br>' +
-        '<span class="blurb">' + esc(t.blurb) + "</span></span>";
-      host.appendChild(row);
-    });
-  }
-
-  /* The narrow-frame key. Nine rows will not fit, but dropping the key
-     altogether leaves the colors unexplained, so the six diesel tiers collapse
-     into a single light-to-dark strip and only the three categorical fills
-     keep their own swatch. */
-  function buildMiniKey() {
-    var host = document.getElementById("keymini");
-    if (!host) return;
-    var ramp = [
-      "light_freight", "freight_dependent_service", "heavy_freight",
-      "cold_chain", "diesel_service", "direct_diesel"
-    ].map(function (k) {
-      return '<i style="background:' + TIER_COLOR[k] + '"></i>';
-    }).join("");
-
-    var html = '<span class="k"><span class="ramp">' + ramp + "</span>" +
-      "Touched by diesel <b>" + SUM.exposed_share + "%</b></span>";
-    [["gasoline_direct", "Gasoline"],
-     ["other_fuel", "Other fuel"],
-     ["none", "No diesel"]].forEach(function (pair) {
-      var slot = SUM.by_tier[pair[0]];
-      html += '<span class="k"><i style="background:' + TIER_COLOR[pair[0]] +
-        '"></i>' + pair[1] + " <b>" +
-        (slot ? slot.weight.toFixed(1) : "0.0") + "%</b></span>";
-    });
-    host.innerHTML = html;
-  }
-
-  buildControls();
-  buildLegend();
-  buildMiniKey();
-  relabelControls();
-  setMode("all");
-
-  var pending;
-  function refit() {
-    clearTimeout(pending);
-    pending = setTimeout(function () {
-      relabelControls();
-      draw();
-    }, 120);
-  }
-  window.addEventListener("resize", refit);
-  /* The frame can be resized without the window firing anything -- a responsive
-     article column, or Prismic settling the oEmbed after load. Watch the box
-     itself where the browser allows it. */
-  if (window.ResizeObserver) {
-    new ResizeObserver(refit).observe(box);
-  }
+  note(); names(); draw(); let raf = 0;
+  new ResizeObserver(() => { cancelAnimationFrame(raf); raf = requestAnimationFrame(() => { names(); draw(); }); }).observe(embed ? box : wrap);
 })();

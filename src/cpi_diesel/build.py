@@ -10,7 +10,6 @@ self-contained file with no external requests.
 from __future__ import annotations
 
 import argparse
-import base64
 import csv
 import json
 from pathlib import Path
@@ -28,37 +27,11 @@ META_DESCRIPTION = (
 )
 TEMPLATES = Path(__file__).parent / "templates"
 STATIC = Path(__file__).parent / "static"
-LOGO_DIR = config.ROOT / "logo"
-LOGO_SUFFIXES = {".svg", ".png", ".jpg", ".jpeg", ".webp"}
-MIME = {
-    ".svg": "image/svg+xml", ".png": "image/png", ".jpg": "image/jpeg",
-    ".jpeg": "image/jpeg", ".webp": "image/webp",
-}
 
 CSV_FIELDS = [
     "major_group", "item_name", "display_name", "weight", "tier", "tier_label",
     "diesel_exposed", "narrative",
 ]
-
-
-def logo_data_uri() -> str:
-    """First image in logo/, inlined. Empty string when there is none.
-
-    Inlined rather than linked because the published page cannot fetch
-    external assets, and because a single self-contained file is the whole
-    delivery model here.
-    """
-    if not LOGO_DIR.is_dir():
-        return ""
-    files = sorted(
-        p for p in LOGO_DIR.iterdir()
-        if p.is_file() and p.suffix.lower() in LOGO_SUFFIXES
-    )
-    if not files:
-        return ""
-    path = files[0]
-    encoded = base64.b64encode(path.read_bytes()).decode()
-    return f"data:{MIME[path.suffix.lower()]};base64,{encoded}"
 
 
 def write_data(payload: dict) -> None:
@@ -99,10 +72,9 @@ def render(payload: dict, output: Path = None, artifact: bool = False) -> Path:
         publisher_name=config.PUBLISHER_NAME,
         publisher_url=config.PUBLISHER_URL,
         ri_year=config.RI_YEAR,
-        css=(STATIC / "treemap.css").read_text(),
+        css=(STATIC / "d4tp_chart.css").read_text() + (STATIC / "treemap.css").read_text(),
+        sliver=config.SLIVER_THRESHOLD,
         js=(STATIC / "treemap.js").read_text(),
-        export_note="",
-        logo=logo_data_uri(),
         s=payload["summary"],
         # Injected into a <script> block, so "</" inside any narrative would
         # terminate it early.
