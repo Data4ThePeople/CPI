@@ -14,8 +14,8 @@ keywords: diesel impact on economy, how diesel prices affect the economy, diesel
 schema_type: article
 keep_schema: true
 drop_cap: false
-heading_spacer: none
-caption_spacer: none
+heading_spacer: 20px
+caption_spacer: 20px
 dividers: false
 ---
 
@@ -45,6 +45,8 @@ Gasoline earns a wildly disproportionate share of the attention because we have 
 ::: spacer 20px
 
 ## What you're looking at
+
+::: spacer 5px
 
 Today's visualization is the entire Consumer Price Index, laid out as one map. It is free to use, interactive, and built from published federal data — explore it, hover anything, and check our work.
 
@@ -82,6 +84,8 @@ A few things worth noticing on the map:
 ::: spacer 20px
 
 ## The shoe, and when it drops
+
+::: spacer 5px
 
 Supply chains are shock absorbers. They are very good at their job, right up until they aren't. Every week that diesel sits near six dollars (or rising beyond it), someone is deciding whether to eat the cost, further thinning an already thin margin, or pass it along. Those decisions are being made right now behind the scenes, in categories covering nearly half of what you spend.
 
